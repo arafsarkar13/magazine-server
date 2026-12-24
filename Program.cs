@@ -1,0 +1,58 @@
+using MagazineServer.Data;
+using MagazineServer.Models;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.FileProviders;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddControllersWithViews();
+builder.Services.AddDbContext<AppDbContext>(o =>
+    o.UseSqlServer(builder.Configuration.GetConnectionString("Default"), s => s.EnableRetryOnFailure()));
+
+// Login keys are kept in the database, so users stay logged in on Vercel.
+builder.Services.AddDataProtection().PersistKeysToDbContext<AppDbContext>();
+
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie(o =>
+    {
+        o.Cookie.SameSite = SameSiteMode.Lax;
+        // Return status codes instead of redirecting to a login page.
+        o.Events.OnRedirectToLogin = c => { c.Response.StatusCode = 401; return Task.CompletedTask; };
+        o.Events.OnRedirectToAccessDenied = c => { c.Response.StatusCode = 403; return Task.CompletedTask; };
+    });
+
+var app = builder.Build();
+
+// Local testing only: serve the client folder so both run on one address.
+var clientPath = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, "..", "magazine-client"));
+if (app.Environment.IsDevelopment() && Directory.Exists(clientPath))
+{
+    var files = new PhysicalFileProvider(clientPath);
+    app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = files });
+    app.UseStaticFiles(new StaticFileOptions { FileProvider = files });
+}
+
+// Create the tables and the first admin on startup.
+using (var scope = app.Services.CreateScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    db.Database.EnsureCreated();
+    var email = app.Configuration["AdminEmail"]?.Trim().ToLower();
+    var password = app.Configuration["AdminPassword"];
+    if (!string.IsNullOrEmpty(email) && !string.IsNullOrEmpty(password) && !db.Users.Any(u => u.Role == "Admin"))
+    {
+        var admin = new User { Name = "Admin", Email = email, Role = "Admin" };
+        admin.PasswordHash = new PasswordHasher<User>().HashPassword(admin, password);
+        db.Users.Add(admin);
+        db.SaveChanges();
+    }
+}
+
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapControllers();
+app.MapGet("/api/health", () => new { status = "ok" });
+app.Run();
