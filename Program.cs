@@ -71,7 +71,8 @@ app.Use(async (ctx, next) =>
         {
             ctx.Response.StatusCode = 500;
             ctx.Response.ContentType = "application/json";
-            await ctx.Response.WriteAsJsonAsync(new { error = "Something went wrong. Please try again." });
+            // TEMP DEBUG: show the real error while we fix the Vercel deployment.
+            await ctx.Response.WriteAsJsonAsync(new { error = "Something went wrong. Please try again.", debug = ex.GetType().Name + ": " + ex.Message });
         }
     }
 });
