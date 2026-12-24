@@ -39,7 +39,7 @@ if (app.Environment.IsDevelopment() && Directory.Exists(clientPath))
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    db.Database.EnsureCreated();
+    db.Database.Migrate();
     var email = app.Configuration["AdminEmail"]?.Trim().ToLower();
     var password = app.Configuration["AdminPassword"];
     if (!string.IsNullOrEmpty(email) && !string.IsNullOrEmpty(password) && !db.Users.Any(u => u.Role == "Admin"))
