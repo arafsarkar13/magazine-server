@@ -17,22 +17,22 @@ public class PaymentsController(AppDbContext db, IConfiguration config, IHttpCli
     string Site => (config["SiteUrl"] ?? "").TrimEnd('/');
 
     [HttpPost("success")]
-    public async Task<IActionResult> Success(IFormCollection form)
+    public async Task<IActionResult> Success([FromForm] IFormCollection form)
     {
         var (order, paid) = await ValidateAndMarkPaid(form);
         return Redirect303($"{Site}/payment-result.html?status={(paid ? "success" : "failed")}" + (order == null ? "" : $"&order={order.Id}"));
     }
 
     [HttpPost("fail")]
-    public IActionResult Fail(IFormCollection form) =>
+    public IActionResult Fail([FromForm] IFormCollection form) =>
         Redirect303($"{Site}/payment-result.html?status=failed" + OrderParam(form));
 
     [HttpPost("cancel")]
-    public IActionResult Cancel(IFormCollection form) =>
+    public IActionResult Cancel([FromForm] IFormCollection form) =>
         Redirect303($"{Site}/payment-result.html?status=cancelled" + OrderParam(form));
 
     [HttpPost("ipn")]
-    public async Task<IActionResult> Ipn(IFormCollection form)
+    public async Task<IActionResult> Ipn([FromForm] IFormCollection form)
     {
         var (_, paid) = await ValidateAndMarkPaid(form);
         return Ok(paid ? "IPN accepted" : "IPN rejected");
@@ -45,7 +45,11 @@ public class PaymentsController(AppDbContext db, IConfiguration config, IHttpCli
         return order == null ? "" : $"&order={order.Id}";
     }
 
-    IActionResult Redirect303(string url) => StatusCode(StatusCodes.Status303SeeOther, url);
+    IActionResult Redirect303(string url)
+    {
+        Response.Headers.Location = url;
+        return StatusCode(StatusCodes.Status303SeeOther);
+    }
 
     // Checks the payment with SSLCommerz, then marks the order paid.
     // Running the same callback twice changes nothing.
