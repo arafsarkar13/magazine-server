@@ -8,19 +8,35 @@ namespace MagazineServer.Controllers;
 
 [ApiController]
 [Route("api/magazines")]
-public class MagazinesController(AppDbContext db) : ControllerBase
+public class MagazinesController(AppDbContext db, IConfiguration config) : ControllerBase
 {
+    // Public store info, e.g. the all-access subscription price.
+    [HttpGet("info")]
+    public IActionResult Info() => Ok(new { subscriptionPrice = config.GetValue<decimal>("SubscriptionPrice") });
+
     [HttpGet]
-    public async Task<IActionResult> List(int? category, string? search)
+    public async Task<IActionResult> List(int? category, string? search, int page = 1, int pageSize = 12)
     {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, 200);
         var q = db.Magazines.AsQueryable();
         if (category != null) q = q.Where(m => m.CategoryId == category);
         if (!string.IsNullOrWhiteSpace(search)) q = q.Where(m => m.Title.Contains(search) || m.Publisher.Contains(search));
-        return Ok(await q.OrderBy(m => m.Title).Select(m => new {
-            m.Id, m.Title, m.Publisher, m.SubscriptionPrice,
+        var total = await q.CountAsync();
+        var items = await q.OrderBy(m => m.Title).Skip((page - 1) * pageSize).Take(pageSize).Select(m => new {
+            m.Id, m.Title, m.Publisher, m.CategoryId,
             coverIssueId = db.Issues.Where(i => i.MagazineId == m.Id).OrderByDescending(i => i.PublishedOn).Select(i => (int?)i.Id).FirstOrDefault()
-        }).ToListAsync());
+        }).ToListAsync();
+        return Ok(new { items, total, page, pageSize, pageCount = (int)Math.Ceiling(total / (double)pageSize) });
     }
+
+    // Newest issues across all magazines, for the home page.
+    [HttpGet("issues/latest")]
+    public async Task<IActionResult> LatestIssues() => Ok(await (from i in db.Issues
+        join m in db.Magazines on i.MagazineId equals m.Id
+        orderby i.PublishedOn descending
+        select new { i.Id, i.Title, i.Price, i.PublishedOn, MagazineId = m.Id, Magazine = m.Title })
+        .Take(8).ToListAsync());
 
     [HttpGet("categories")]
     public async Task<IActionResult> Categories() => Ok(await db.Categories.OrderBy(c => c.Name).ToListAsync());

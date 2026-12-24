@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using MagazineServer.Data;
 using MagazineServer.Models;
 using Microsoft.AspNetCore.Authorization;
@@ -9,31 +10,44 @@ namespace MagazineServer.Controllers;
 [ApiController]
 [Route("api/orders")]
 [Authorize]
-public class OrdersController(AppDbContext db) : ControllerBase
+public class OrdersController(AppDbContext db, IConfiguration config, IHttpClientFactory http) : ControllerBase
 {
-    public record Item(int? IssueId, int? MagazineId);
-    public record OrderInput(List<Item> Items);
+    public record Item(int IssueId);
+    public record OrderInput(List<Item>? Items, bool Subscribe);
+
+    decimal SubscriptionPrice => config.GetValue<decimal>("SubscriptionPrice");
 
     [HttpPost]
     public async Task<IActionResult> Create(OrderInput input)
     {
-        if (input.Items.Count == 0) return BadRequest("Your cart is empty.");
-        var order = new Order { UserId = User.Id(), CreatedAt = DateTime.UtcNow };
+        var userId = User.Id();
+        var issueIds = (input.Items ?? []).Select(i => i.IssueId).Distinct().ToList();
+        if (!input.Subscribe && issueIds.Count == 0) return BadRequest("Your cart is empty.");
+        if (input.Subscribe && SubscriptionPrice <= 0) return BadRequest("Subscriptions are not available yet.");
+        if (input.Subscribe && await Access.IsSubscriber(db, userId))
+            return BadRequest("You already have an active subscription.");
+
+        var order = new Order { UserId = userId, CreatedAt = DateTime.UtcNow };
         var lines = new List<OrderItem>();
-        foreach (var item in input.Items.Distinct())
+
+        if (input.Subscribe)
+            lines.Add(new OrderItem { IsSubscription = true, Price = SubscriptionPrice });
+
+        if (issueIds.Count > 0)
         {
-            // Prices always come from the database.
-            decimal? price = null;
-            if (item.IssueId != null && item.MagazineId == null)
-                price = await db.Issues.Where(i => i.Id == item.IssueId).Select(i => (decimal?)i.Price).FirstOrDefaultAsync();
-            else if (item.MagazineId != null && item.IssueId == null)
-                price = await db.Magazines.Where(m => m.Id == item.MagazineId).Select(m => (decimal?)m.SubscriptionPrice).FirstOrDefaultAsync();
-            if (price == null) return BadRequest("An item in your cart is no longer available. Remove it and try again.");
-            lines.Add(new OrderItem { IssueId = item.IssueId, MagazineId = item.MagazineId, Price = price.Value });
+            var issues = await db.Issues.Where(i => issueIds.Contains(i.Id)).ToListAsync();
+            if (issues.Count != issueIds.Count) return BadRequest("An item in your cart is no longer available. Remove it and try again.");
+
+            var owned = await Access.PurchasedIssues(db, userId).Select(s => s.Id).ToListAsync();
+            if (issues.Any(i => owned.Contains(i.Id)))
+                return BadRequest("You already own one or more of these issues.");
+
+            lines.AddRange(issues.Select(i => new OrderItem { IssueId = i.Id, Price = i.Price }));
         }
+
         order.Total = lines.Sum(l => l.Price);
         db.Orders.Add(order);
-        // Save the order and its items in one SaveChanges per step, so ids exist.
+        // Save the order first so its id exists for the items.
         await db.SaveChangesAsync();
         lines.ForEach(l => l.OrderId = order.Id);
         db.OrderItems.AddRange(lines);
@@ -41,20 +55,65 @@ public class OrdersController(AppDbContext db) : ControllerBase
         return Ok(new { order.Id, order.Total });
     }
 
-    // Simulated payment: no money or card details are involved.
+    // Starts a real payment: posts the order to SSLCommerz and returns the gateway URL.
     [HttpPost("{id:int}/pay")]
     public async Task<IActionResult> Pay(int id)
     {
         var order = await db.Orders.FirstOrDefaultAsync(o => o.Id == id && o.UserId == User.Id());
         if (order == null) return NotFound();
-        if (order.Status != "Paid") { order.Status = "Paid"; order.PaidAt = DateTime.UtcNow; await db.SaveChangesAsync(); }
-        return NoContent();
+        if (order.Status == "Paid") return BadRequest("This order is already paid.");
+
+        var storeId = config["SslCommerz:StoreId"];
+        var storePass = config["SslCommerz:StorePassword"];
+        var siteUrl = config["SiteUrl"]?.TrimEnd('/');
+        if (string.IsNullOrEmpty(storeId) || string.IsNullOrEmpty(storePass) || string.IsNullOrEmpty(siteUrl))
+            return BadRequest("Online payment is not configured yet.");
+
+        var user = await db.Users.FindAsync(order.UserId);
+        // A new id per attempt: SSLCommerz rejects a reused tran_id.
+        order.TransactionId = $"T{order.Id}-{Guid.NewGuid():N}"[..24];
+        await db.SaveChangesAsync();
+
+        var fields = new Dictionary<string, string>
+        {
+            ["store_id"] = storeId,
+            ["store_passwd"] = storePass,
+            ["total_amount"] = order.Total.ToString("0.00"),
+            ["currency"] = "BDT",
+            ["tran_id"] = order.TransactionId,
+            ["success_url"] = $"{siteUrl}/api/payments/success",
+            ["fail_url"] = $"{siteUrl}/api/payments/fail",
+            ["cancel_url"] = $"{siteUrl}/api/payments/cancel",
+            ["ipn_url"] = $"{siteUrl}/api/payments/ipn",
+            ["shipping_method"] = "NO",
+            ["product_name"] = $"Order #{order.Id} - Digital Magazine Store",
+            ["product_category"] = "Magazines",
+            ["cus_name"] = user?.Name ?? "",
+            ["cus_email"] = user?.Email ?? "",
+            ["cus_country"] = "Bangladesh",
+            ["cus_city"] = "Dhaka",
+            ["cus_state"] = "Dhaka",
+            ["cus_postcode"] = "1205",
+            ["cus_phone"] = "01700000000"
+        };
+
+        var client = http.CreateClient();
+        var res = await client.PostAsync("https://sandbox.sslcommerz.com/gwprocess/v4/api.php", new FormUrlEncodedContent(fields));
+        var html = await res.Content.ReadAsStringAsync();
+        var match = Regex.Match(html, "action=\"([^\"]+)\"");
+        if (!match.Success) return BadRequest("The payment gateway did not respond. Please try again.");
+        return Ok(new { url = match.Groups[1].Value });
     }
 
     [HttpGet]
     public async Task<IActionResult> History()
     {
         var userId = User.Id();
-        return Ok(await db.Orders.Where(o => o.UserId == userId).OrderByDescending(o => o.CreatedAt).ToListAsync());
+        var orders = await db.Orders.Where(o => o.UserId == userId).OrderByDescending(o => o.CreatedAt).ToListAsync();
+        var items = await db.OrderItems.Where(i => orders.Select(o => o.Id).Contains(i.OrderId)).ToListAsync();
+        return Ok(orders.Select(o => new {
+            o.Id, o.CreatedAt, o.PaidAt, o.Total, o.Status,
+            items = items.Where(i => i.OrderId == o.Id).Select(i => new { i.IssueId, i.IsSubscription, i.Price })
+        }));
     }
 }

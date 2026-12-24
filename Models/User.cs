@@ -7,4 +7,6 @@ public class User
     public string Email { get; set; } = "";
     public string PasswordHash { get; set; } = "";
     public string Role { get; set; } = "Customer";
+    public int FailedLogins { get; set; }
+    public DateTime? LockedUntil { get; set; }
 }

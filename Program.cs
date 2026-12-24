@@ -9,6 +9,7 @@ using Microsoft.Extensions.FileProviders;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllersWithViews();
+builder.Services.AddHttpClient();
 builder.Services.AddDbContext<AppDbContext>(o =>
     o.UseSqlServer(builder.Configuration.GetConnectionString("Default"), s => s.EnableRetryOnFailure()));
 
@@ -39,7 +40,7 @@ if (app.Environment.IsDevelopment() && Directory.Exists(clientPath))
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    db.Database.EnsureCreated();
+    db.Database.Migrate();
     var email = app.Configuration["AdminEmail"]?.Trim().ToLower();
     var password = app.Configuration["AdminPassword"];
     if (!string.IsNullOrEmpty(email) && !string.IsNullOrEmpty(password) && !db.Users.Any(u => u.Role == "Admin"))
@@ -50,6 +51,22 @@ using (var scope = app.Services.CreateScope())
         db.SaveChanges();
     }
 }
+
+// Never leak stack traces: unexpected errors become a friendly JSON message.
+app.Use(async (ctx, next) =>
+{
+    try { await next(); }
+    catch (Exception ex)
+    {
+        app.Logger.LogError(ex, "Unhandled error for {Path}", ctx.Request.Path);
+        if (!ctx.Response.HasStarted)
+        {
+            ctx.Response.StatusCode = 500;
+            ctx.Response.ContentType = "application/json";
+            await ctx.Response.WriteAsJsonAsync(new { error = "Something went wrong. Please try again." });
+        }
+    }
+});
 
 app.UseAuthentication();
 app.UseAuthorization();
