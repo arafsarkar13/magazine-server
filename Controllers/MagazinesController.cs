@@ -21,10 +21,18 @@ public class MagazinesController(AppDbContext db, IConfiguration config) : Contr
         if (category != null) q = q.Where(m => m.CategoryId == category);
         if (!string.IsNullOrWhiteSpace(search)) q = q.Where(m => m.Title.Contains(search) || m.Publisher.Contains(search));
         return Ok(await q.OrderBy(m => m.Title).Select(m => new {
-            m.Id, m.Title, m.Publisher,
+            m.Id, m.Title, m.Publisher, m.CategoryId,
             coverIssueId = db.Issues.Where(i => i.MagazineId == m.Id).OrderByDescending(i => i.PublishedOn).Select(i => (int?)i.Id).FirstOrDefault()
         }).ToListAsync());
     }
+
+    // Newest issues across all magazines, for the home page.
+    [HttpGet("issues/latest")]
+    public async Task<IActionResult> LatestIssues() => Ok(await (from i in db.Issues
+        join m in db.Magazines on i.MagazineId equals m.Id
+        orderby i.PublishedOn descending
+        select new { i.Id, i.Title, i.Price, i.PublishedOn, MagazineId = m.Id, Magazine = m.Title })
+        .Take(8).ToListAsync());
 
     [HttpGet("categories")]
     public async Task<IActionResult> Categories() => Ok(await db.Categories.OrderBy(c => c.Name).ToListAsync());
