@@ -102,14 +102,23 @@ public class AdminController(AppDbContext db) : ControllerBase
     public record UserInput(string Name, string Role);
 
     [HttpGet("users")]
-    public async Task<IActionResult> Users() => Ok(await db.Users.Select(u => new { u.Id, u.Name, u.Email, u.Role }).ToListAsync());
+    public async Task<IActionResult> Users(int page = 1, int pageSize = 20)
+    {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, 100);
+        var q = db.Users.OrderBy(u => u.Name);
+        var total = await q.CountAsync();
+        var items = await q.Skip((page - 1) * pageSize).Take(pageSize)
+            .Select(u => new { u.Id, u.Name, u.Email, u.Role }).ToListAsync();
+        return Ok(new { items, total, page, pageSize, pageCount = (int)Math.Ceiling(total / (double)pageSize) });
+    }
 
     public record NewUser(string Name, string Email, string Password, string Role);
 
     [HttpPost("users")]
     public async Task<IActionResult> AddUser(NewUser input)
     {
-        if (input.Password.Length < 6 || (input.Role != "Admin" && input.Role != "Customer")) return BadRequest("Use a 6+ character password and the role Admin or Customer.");
+        if (input.Password.Length < 8 || (input.Role != "Admin" && input.Role != "Customer")) return BadRequest("Use an 8+ character password and the role Admin or Customer.");
         var user = new User { Name = input.Name, Email = input.Email.Trim().ToLower(), Role = input.Role };
         user.PasswordHash = new PasswordHasher<User>().HashPassword(user, input.Password);
         db.Users.Add(user);

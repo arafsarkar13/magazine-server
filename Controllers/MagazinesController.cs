@@ -15,15 +15,19 @@ public class MagazinesController(AppDbContext db, IConfiguration config) : Contr
     public IActionResult Info() => Ok(new { subscriptionPrice = config.GetValue<decimal>("SubscriptionPrice") });
 
     [HttpGet]
-    public async Task<IActionResult> List(int? category, string? search)
+    public async Task<IActionResult> List(int? category, string? search, int page = 1, int pageSize = 12)
     {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, 200);
         var q = db.Magazines.AsQueryable();
         if (category != null) q = q.Where(m => m.CategoryId == category);
         if (!string.IsNullOrWhiteSpace(search)) q = q.Where(m => m.Title.Contains(search) || m.Publisher.Contains(search));
-        return Ok(await q.OrderBy(m => m.Title).Select(m => new {
+        var total = await q.CountAsync();
+        var items = await q.OrderBy(m => m.Title).Skip((page - 1) * pageSize).Take(pageSize).Select(m => new {
             m.Id, m.Title, m.Publisher, m.CategoryId,
             coverIssueId = db.Issues.Where(i => i.MagazineId == m.Id).OrderByDescending(i => i.PublishedOn).Select(i => (int?)i.Id).FirstOrDefault()
-        }).ToListAsync());
+        }).ToListAsync();
+        return Ok(new { items, total, page, pageSize, pageCount = (int)Math.Ceiling(total / (double)pageSize) });
     }
 
     // Newest issues across all magazines, for the home page.
