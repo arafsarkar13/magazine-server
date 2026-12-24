@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using MagazineServer.Data;
 using MagazineServer.Models;
 using Microsoft.AspNetCore.Authorization;
@@ -9,7 +10,7 @@ namespace MagazineServer.Controllers;
 [ApiController]
 [Route("api/orders")]
 [Authorize]
-public class OrdersController(AppDbContext db, IConfiguration config) : ControllerBase
+public class OrdersController(AppDbContext db, IConfiguration config, IHttpClientFactory http) : ControllerBase
 {
     public record Item(int IssueId);
     public record OrderInput(List<Item>? Items, bool Subscribe);
@@ -54,15 +55,54 @@ public class OrdersController(AppDbContext db, IConfiguration config) : Controll
         return Ok(new { order.Id, order.Total });
     }
 
-    // Starts a real payment: returns the SSLCommerz gateway page URL.
+    // Starts a real payment: posts the order to SSLCommerz and returns the gateway URL.
     [HttpPost("{id:int}/pay")]
     public async Task<IActionResult> Pay(int id)
     {
         var order = await db.Orders.FirstOrDefaultAsync(o => o.Id == id && o.UserId == User.Id());
         if (order == null) return NotFound();
         if (order.Status == "Paid") return BadRequest("This order is already paid.");
-        // Task C fills this in with the SSLCommerz gateway.
-        return BadRequest("Online payment is not set up yet.");
+
+        var storeId = config["SslCommerz:StoreId"];
+        var storePass = config["SslCommerz:StorePassword"];
+        var siteUrl = config["SiteUrl"]?.TrimEnd('/');
+        if (string.IsNullOrEmpty(storeId) || string.IsNullOrEmpty(storePass) || string.IsNullOrEmpty(siteUrl))
+            return BadRequest("Online payment is not configured yet.");
+
+        var user = await db.Users.FindAsync(order.UserId);
+        // A new id per attempt: SSLCommerz rejects a reused tran_id.
+        order.TransactionId = $"T{order.Id}-{Guid.NewGuid():N}"[..24];
+        await db.SaveChangesAsync();
+
+        var fields = new Dictionary<string, string>
+        {
+            ["store_id"] = storeId,
+            ["store_passwd"] = storePass,
+            ["total_amount"] = order.Total.ToString("0.00"),
+            ["currency"] = "BDT",
+            ["tran_id"] = order.TransactionId,
+            ["success_url"] = $"{siteUrl}/api/payments/success",
+            ["fail_url"] = $"{siteUrl}/api/payments/fail",
+            ["cancel_url"] = $"{siteUrl}/api/payments/cancel",
+            ["ipn_url"] = $"{siteUrl}/api/payments/ipn",
+            ["shipping_method"] = "NO",
+            ["product_name"] = $"Order #{order.Id} - Digital Magazine Store",
+            ["product_category"] = "Magazines",
+            ["cus_name"] = user?.Name ?? "",
+            ["cus_email"] = user?.Email ?? "",
+            ["cus_country"] = "Bangladesh",
+            ["cus_city"] = "Dhaka",
+            ["cus_state"] = "Dhaka",
+            ["cus_postcode"] = "1205",
+            ["cus_phone"] = "01700000000"
+        };
+
+        var client = http.CreateClient();
+        var res = await client.PostAsync("https://sandbox.sslcommerz.com/gwprocess/v4/api.php", new FormUrlEncodedContent(fields));
+        var html = await res.Content.ReadAsStringAsync();
+        var match = Regex.Match(html, "action=\"([^\"]+)\"");
+        if (!match.Success) return BadRequest("The payment gateway did not respond. Please try again.");
+        return Ok(new { url = match.Groups[1].Value });
     }
 
     [HttpGet]

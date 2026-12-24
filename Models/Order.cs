@@ -8,4 +8,5 @@ public class Order
     public DateTime? PaidAt { get; set; }
     public decimal Total { get; set; }
     public string Status { get; set; } = "Pending";
+    public string? TransactionId { get; set; }
 }
