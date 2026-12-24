@@ -28,7 +28,6 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         Link<Order, User>(b, "UserId");
         Link<OrderItem, Order>(b, "OrderId");
         Link<OrderItem, Issue>(b, "IssueId");
-        Link<OrderItem, Magazine>(b, "MagazineId");
         Link<Review, User>(b, "UserId");
         Link<Review, Magazine>(b, "MagazineId");
     }

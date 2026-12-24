@@ -6,6 +6,5 @@ public class Magazine
     public string Title { get; set; } = "";
     public string Publisher { get; set; } = "";
     public string Description { get; set; } = "";
-    public decimal SubscriptionPrice { get; set; }
     public int CategoryId { get; set; }
 }

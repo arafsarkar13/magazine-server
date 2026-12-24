@@ -41,7 +41,7 @@ public class AdminController(AppDbContext db) : ControllerBase
     {
         var old = await db.Magazines.FindAsync(id);
         if (old == null) return NotFound();
-        old.Title = input.Title; old.Publisher = input.Publisher; old.Description = input.Description; old.SubscriptionPrice = input.SubscriptionPrice; old.CategoryId = input.CategoryId;
+        old.Title = input.Title; old.Publisher = input.Publisher; old.Description = input.Description; old.CategoryId = input.CategoryId;
         return await Save();
     }
 
@@ -141,11 +141,11 @@ public class AdminController(AppDbContext db) : ControllerBase
     {
         var rows = await (from i in db.OrderItems join o in db.Orders on i.OrderId equals o.Id
                           where o.Status == "Paid"
-                          let magazineId = i.MagazineId ?? db.Issues.Where(s => s.Id == i.IssueId).Select(s => s.MagazineId).FirstOrDefault()
-                          select new { i.Price, o.PaidAt, Magazine = db.Magazines.Where(m => m.Id == magazineId).Select(m => m.Title).FirstOrDefault() }).ToListAsync();
+                          let magazineId = i.IssueId != null ? db.Issues.Where(s => s.Id == i.IssueId).Select(s => s.MagazineId).FirstOrDefault() : (int?)null
+                          select new { i.Price, i.IsSubscription, o.PaidAt, Magazine = db.Magazines.Where(m => m.Id == magazineId).Select(m => m.Title).FirstOrDefault() }).ToListAsync();
         return Ok(new {
             byMonth = rows.GroupBy(r => r.PaidAt!.Value.ToString("yyyy-MM")).Select(g => new { name = g.Key, total = g.Sum(r => r.Price) }),
-            byMagazine = rows.GroupBy(r => r.Magazine).Select(g => new { name = g.Key, total = g.Sum(r => r.Price) })
+            byMagazine = rows.GroupBy(r => r.IsSubscription ? "Subscription" : r.Magazine).Select(g => new { name = g.Key, total = g.Sum(r => r.Price) })
         });
     }
 }

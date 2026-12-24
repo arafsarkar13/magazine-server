@@ -99,10 +99,6 @@ namespace MagazineServer.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
-                    b.Property<decimal>("SubscriptionPrice")
-                        .HasPrecision(18, 2)
-                        .HasColumnType("decimal(18,2)");
-
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -154,10 +150,10 @@ namespace MagazineServer.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
-                    b.Property<int?>("IssueId")
-                        .HasColumnType("int");
+                    b.Property<bool>("IsSubscription")
+                        .HasColumnType("bit");
 
-                    b.Property<int?>("MagazineId")
+                    b.Property<int?>("IssueId")
                         .HasColumnType("int");
 
                     b.Property<int>("OrderId")
@@ -170,8 +166,6 @@ namespace MagazineServer.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("IssueId");
-
-                    b.HasIndex("MagazineId");
 
                     b.HasIndex("OrderId");
 
@@ -292,11 +286,6 @@ namespace MagazineServer.Migrations
                     b.HasOne("MagazineServer.Models.Issue", null)
                         .WithMany()
                         .HasForeignKey("IssueId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
-                    b.HasOne("MagazineServer.Models.Magazine", null)
-                        .WithMany()
-                        .HasForeignKey("MagazineId")
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("MagazineServer.Models.Order", null)

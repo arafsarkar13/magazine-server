@@ -8,8 +8,12 @@ namespace MagazineServer.Controllers;
 
 [ApiController]
 [Route("api/magazines")]
-public class MagazinesController(AppDbContext db) : ControllerBase
+public class MagazinesController(AppDbContext db, IConfiguration config) : ControllerBase
 {
+    // Public store info, e.g. the all-access subscription price.
+    [HttpGet("info")]
+    public IActionResult Info() => Ok(new { subscriptionPrice = config.GetValue<decimal>("SubscriptionPrice") });
+
     [HttpGet]
     public async Task<IActionResult> List(int? category, string? search)
     {
@@ -17,7 +21,7 @@ public class MagazinesController(AppDbContext db) : ControllerBase
         if (category != null) q = q.Where(m => m.CategoryId == category);
         if (!string.IsNullOrWhiteSpace(search)) q = q.Where(m => m.Title.Contains(search) || m.Publisher.Contains(search));
         return Ok(await q.OrderBy(m => m.Title).Select(m => new {
-            m.Id, m.Title, m.Publisher, m.SubscriptionPrice,
+            m.Id, m.Title, m.Publisher,
             coverIssueId = db.Issues.Where(i => i.MagazineId == m.Id).OrderByDescending(i => i.PublishedOn).Select(i => (int?)i.Id).FirstOrDefault()
         }).ToListAsync());
     }
