@@ -37,8 +37,11 @@ if (app.Environment.IsDevelopment() && Directory.Exists(clientPath))
 }
 
 // Create the tables and the first admin on startup.
-using (var scope = app.Services.CreateScope())
+// A database problem must not kill the whole app: log it loudly and keep serving,
+// so /api/health still answers and the real error shows in the host logs.
+try
 {
+    using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     db.Database.Migrate();
     var email = app.Configuration["AdminEmail"]?.Trim().ToLower();
@@ -50,6 +53,11 @@ using (var scope = app.Services.CreateScope())
         db.Users.Add(admin);
         db.SaveChanges();
     }
+}
+catch (Exception ex)
+{
+    app.Logger.LogCritical(ex, "Startup database migration failed");
+    Console.Error.WriteLine("STARTUP DATABASE ERROR: " + ex);
 }
 
 // Never leak stack traces: unexpected errors become a friendly JSON message.
