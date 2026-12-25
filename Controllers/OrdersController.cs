@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using MagazineServer.Data;
 using MagazineServer.Models;
@@ -88,21 +89,35 @@ public class OrdersController(AppDbContext db, IConfiguration config, IHttpClien
             ["shipping_method"] = "NO",
             ["product_name"] = $"Order #{order.Id} - Digital Magazine Store",
             ["product_category"] = "Magazines",
+            ["product_profile"] = "non-physical-goods",
             ["cus_name"] = user?.Name ?? "",
             ["cus_email"] = user?.Email ?? "",
             ["cus_country"] = "Bangladesh",
             ["cus_city"] = "Dhaka",
             ["cus_state"] = "Dhaka",
             ["cus_postcode"] = "1205",
+            ["cus_add1"] = "Dhaka",
+            ["cus_add2"] = "Bangladesh",
             ["cus_phone"] = "01700000000"
         };
 
         var client = http.CreateClient();
         var res = await client.PostAsync("https://sandbox.sslcommerz.com/gwprocess/v4/api.php", new FormUrlEncodedContent(fields));
         var html = await res.Content.ReadAsStringAsync();
+        // The gateway answers JSON: {"status":"SUCCESS","GatewayPageURL":"..."} or {"status":"FAILED","failedreason":"..."}
+        try
+        {
+            using var doc = JsonDocument.Parse(html);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("GatewayPageURL", out var page) && page.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(page.GetString()))
+                return Ok(new { url = page.GetString() });
+            if (root.TryGetProperty("failedreason", out var reason) && !string.IsNullOrWhiteSpace(reason.GetString()))
+                return BadRequest("Payment gateway error: " + reason.GetString());
+        }
+        catch (JsonException) { }
         var match = Regex.Match(html, "action=\"([^\"]+)\"");
-        if (!match.Success) return BadRequest("The payment gateway did not respond. Please try again.");
-        return Ok(new { url = match.Groups[1].Value });
+        if (match.Success) return Ok(new { url = match.Groups[1].Value });
+        return BadRequest("The payment gateway did not respond. Please try again.");
     }
 
     [HttpGet]
