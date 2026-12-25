@@ -12,6 +12,9 @@ namespace MagazineServer.Controllers;
 [Authorize(Roles = "Admin")]
 public class AdminController(AppDbContext db) : ControllerBase
 {
+    [HttpGet("categories")]
+    public async Task<IActionResult> Categories() => Ok(await db.Categories.OrderBy(c => c.Name).ToListAsync());
+
     [HttpPost("categories")]
     public Task<IActionResult> AddCategory(Category input) { input.Id = 0; db.Categories.Add(input); return Save(); }
 
